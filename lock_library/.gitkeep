@@ -1,0 +1,10 @@
+# This file ensures the lock_library directory is tracked in git
+# Add your custom audio files here (.wav, .mp3, .m4a, .ogg, .flac)
+# They will be sorted lexicographically and played sequentially
+
+# Example naming convention:
+# 01_classic_chime.wav
+# 02_modern_tone.wav
+# 03_retro_beep.wav
+
+# The install.sh script will seed this with 3 test tones if empty

@@ -1,0 +1,63 @@
+# CarHorn Configuration
+# Copy to /etc/tesla-chime/config.yaml on Pi Zero for custom paths
+
+# Base directory for scripts and library
+base_dir: "/opt/tesla-chime"
+
+# Lock chime audio library directory
+library_dir: "/opt/tesla-chime/lock_library"
+
+# State directory (persistent across reboots)
+state_dir: "/var/lib/tesla-chime"
+
+# Loopback image file
+image_file: "/var/lib/tesla-chime/usb_drive.img"
+
+# Mount point for loopback image
+mount_dir: "/mnt/tesla_usb"
+
+# Target filename on USB (must be LockChime.wav for Tesla)
+target_name: "LockChime.wav"
+
+# Maximum file size in bytes (Tesla limit: 1,000,000)
+max_bytes: 950000
+
+# Maximum duration in seconds (Tesla limit: 5)
+max_seconds: 4.8
+
+# Audio format requirements
+audio:
+  sample_rate: 44100
+  channels: 1
+  bit_depth: 16
+  codec: "pcm_s16le"
+
+# USB Gadget settings
+gadget:
+  # Read-only prevents host metadata writes and corruption on power loss
+  # Set to false only if Tesla requires write access (not recommended)
+  read_only: true
+  removable: true
+  stall: false
+  label: "TESLA_CHIME"
+  image_size_mb: 128
+
+# Systemd service settings
+service:
+  name: "tesla-chime"
+  # Run before sysinit.target to be ready early
+  before: "sysinit.target"
+  after: "local-fs.target"
+
+# dwc2 overlay configuration
+boot:
+  config_txt: "/boot/firmware/config.txt"
+  overlay: "dwc2"
+  modules:
+    - "dwc2"
+    - "libcomposite"
+
+# Logging
+logging:
+  level: "INFO"
+  journal: true

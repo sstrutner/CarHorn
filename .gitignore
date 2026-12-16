@@ -1,0 +1,69 @@
+# CarHorn .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific - generated on target device
+/var/lib/tesla-chime/
+/mnt/tesla_usb/
+/opt/tesla-chime/backups/
+
+# Logs
+*.log
+/var/log/pi5_tesla_sim.log
+
+# Temporary files
+*.tmp
+*.tmp.wav
+.lock_library/
+
+# Audio test files (keep source originals, not generated)
+lock_library/*.wav
+lock_library/*.mp3
+lock_library/*.m4a
+lock_library/*.ogg
+lock_library/*.flac
+!lock_library/.gitkeep
+
+# Deployment artifacts
+deploy_*.sh
+*.bak

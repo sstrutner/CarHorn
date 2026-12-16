@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Idempotent installer for Tesla Lock Chime USB Gadget on Raspberry Pi Zero 2 W
+# Run as root: sudo ./install.sh
+
+set -euo pipefail
+
+# Configuration
+BASE_DIR="/opt/tesla-chime"
+LIBRARY_DIR="${BASE_DIR}/lock_library"
+STATE_DIR="/var/lib/tesla-chime"
+IMG_FILE="${STATE_DIR}/usb_drive.img"
+MOUNT_DIR="/mnt/tesla_usb"
+IMG_SIZE_MB=128
+SERVICE_NAME="tesla-chime"
+CONFIG_TXT="/boot/firmware/config.txt"
+BACKUP_DIR="${BASE_DIR}/backups"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+log_info() { echo -e "${GREEN}[INFO]${NC} $*"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
+
+require_root() {
+    if [[ $EUID -ne 0 ]]; then
+        log_error "This script must be run as root (use sudo)"
+        exit 1
+    fi
+}
+
+create_directories() {
+    log_info "Creating directories..."
+    mkdir -p "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}" "${BACKUP_DIR}"
+    chmod 755 "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"
+}
+
+configure_dwc2() {
+    log_info "Configuring dwc2 overlay in ${CONFIG_TXT}..."
+    if [[ ! -f "${CONFIG_TXT}" ]]; then
+        log_error "${CONFIG_TXT} not found. Are you on Raspberry Pi OS Bookworm/Trixie?"
+        exit 1
+    fi
+
+    # Backup config.txt once
+    if [[ ! -f "${BACKUP_DIR}/config.txt.bak" ]]; then
+        cp "${CONFIG_TXT}" "${BACKUP_DIR}/config.txt.bak"
+        log_info "Backed up ${CONFIG_TXT} to ${BACKUP_DIR}/config.txt.bak"
+    fi
+
+    # Add dtoverlay=dwc2 under [all] section if not present
+    if ! grep -q "^dtoverlay=dwc2" "${CONFIG_TXT}"; then
+        if grep -q "^\[all\]" "${CONFIG_TXT}"; then
+            sed -i '/^\[all\]/a dtoverlay=dwc2' "${CONFIG_TXT}"
+        else
+            echo -e "\n[all]\ndtoverlay=dwc2" >> "${CONFIG_TXT}"
+        fi
+        log_info "Added dtoverlay=dwc2 to ${CONFIG_TXT}"
+    else
+        log_info "dwc2 overlay already configured"
+    fi
+
+    # Ensure modules load at boot
+    for mod in dwc2 libcomposite; do
+        if ! grep -q "^${mod}$" /etc/modules 2>/dev/null; then
+            echo "${mod}" >> /etc/modules
+            log_info "Added ${mod} to /etc/modules"
+        fi
+    done
+}
+
+create_usb_image() {
+    log_info "Creating ${IMG_SIZE_MB}MB FAT32 loopback image at ${IMG_FILE}..."
+    if [[ -f "${IMG_FILE}" ]]; then
+        log_info "Image already exists, skipping creation"
+        return
+    fi
+
+    dd if=/dev/zero of="${IMG_FILE}" bs=1M count="${IMG_SIZE_MB}" status=progress
+    mkfs.vfat -F 32 -n "TESLA_CHIME" "${IMG_FILE}"
+    log_info "Created and formatted ${IMG_FILE}"
+}
+
+seed_library() {
+    log_info "Seeding lock_library with test tones if empty..."
+    if [[ -z "$(ls -A "${LIBRARY_DIR}" 2>/dev/null)" ]]; then
+        log_info "Generating test tones using ffmpeg..."
+        # Generate 3 distinct test tones: 440Hz, 880Hz, 1760Hz sine waves
+        for i in 1 2 3; do
+            freq=$((440 * (2 ** (i - 1))))
+            outfile="${LIBRARY_DIR}/test_tone_${i}_${freq}Hz.wav"
+            ffmpeg -y -f lavfi -i "sine=frequency=${freq}:duration=2" \
+                -ac 1 -ar 44100 -c:a pcm_s16le "${outfile}" -loglevel error
+            log_info "Created ${outfile}"
+        done
+    else
+        log_info "Library already contains files, skipping seed"
+    fi
+}
+
+install_service() {
+    log_info "Installing systemd service..."
+    cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<'EOF'
+[Unit]
+Description=Tesla Lock Chime USB Gadget Rotator
+Documentation=man:chime_rotator(1)
+After=local-fs.target
+Before=sysinit.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /opt/tesla-chime/chime_rotator.py --advance
+ExecStop=/bin/bash -c 'modprobe -r g_mass_storage || true'
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target
+EOF
+
+    systemctl daemon-reload
+    systemctl enable "${SERVICE_NAME}.service"
+    log_info "Service ${SERVICE_NAME} installed and enabled"
+}
+
+set_permissions() {
+    log_info "Setting permissions..."
+    chown -R root:root "${BASE_DIR}"
+    chmod 755 "${BASE_DIR}/chime_rotator.py"
+    # Allow chime_rotator to run mount/umount/modprobe via sudoers if needed
+    # For now, service runs as root so no extra config needed
+}
+
+verify_installation() {
+    log_info "Verifying installation..."
+    echo "  Directories:"
+    for d in "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"; do
+        [[ -d "$d" ]] && echo "    $d ✓" || echo "    $d ✗"
+    done
+    echo "  Files:"
+    [[ -f "${BASE_DIR}/chime_rotator.py" ]] && echo "    chime_rotator.py ✓" || echo "    chime_rotator.py ✗"
+    [[ -f "${IMG_FILE}" ]] && echo "    usb_drive.img ✓" || echo "    usb_drive.img ✗"
+    [[ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]] && echo "    systemd service ✓" || echo "    systemd service ✗"
+    grep -q "dtoverlay=dwc2" "${CONFIG_TXT}" && echo "    dwc2 overlay ✓" || echo "    dwc2 overlay ✗"
+}
+
+main() {
+    require_root
+    log_info "Starting Tesla Lock Chime installation..."
+
+    create_directories
+    configure_dwc2
+    create_usb_image
+    seed_library
+    install_service
+    set_permissions
+    verify_installation
+
+    log_info "Installation complete!"
+    log_info "Reboot the Pi Zero 2 W to activate the USB gadget:"
+    log_info "  sudo reboot"
+    log_info ""
+    log_info "After reboot, verify with:"
+    log_info "  systemctl status ${SERVICE_NAME}"
+    log_info "  journalctl -u ${SERVICE_NAME}"
+    log_info "  lsmod | grep g_mass_storage"
+    log_info ""
+    log_info "Manual CLI usage:"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --status"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --advance"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --reset"
+}
+
+main "$@"
