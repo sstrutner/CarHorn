@@ -1,0 +1,17 @@
+[Unit]
+Description=Tesla Lock Chime USB Gadget Rotator
+Documentation=man:chime_rotator(1)
+After=local-fs.target
+Before=sysinit.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /opt/tesla-chime/chime_rotator.py --advance
+ExecStop=/bin/bash -c 'modprobe -r g_mass_storage || true'
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target

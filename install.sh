@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Idempotent installer for USB OTG Mass Storage Sound Rotator on Raspberry Pi Zero 2 W
+# Idempotent installer for Tesla Lock Chime USB Gadget on Raspberry Pi Zero 2 W
 # Run as root: sudo ./install.sh
 
 set -euo pipefail
 
-# Configuration - matches our actual Pi Zero 2W setup
-BASE_DIR="/home/carhorn"
-LIBRARY_DIR="${BASE_DIR}/sounds"
-STATE_DIR="/var/lib/pithumb"
-IMG_FILE="${BASE_DIR}/usb_gadget/usb_storage.img"
-MOUNT_DIR="/mnt/pithumb"
-IMG_SIZE_MB=64
-SERVICE_NAME="pithumb"
+# Configuration - Tesla Lock Chime USB Gadget
+BASE_DIR="/opt/tesla-chime"
+LIBRARY_DIR="${BASE_DIR}/lock_library"
+STATE_DIR="/var/lib/tesla-chime"
+IMG_FILE="${STATE_DIR}/usb_drive.img"
+MOUNT_DIR="/mnt/tesla_usb"
+IMG_SIZE_MB=128
+SERVICE_NAME="tesla-chime"
 CONFIG_TXT="/boot/firmware/config.txt"
-BACKUP_DIR="${BASE_DIR}/usb_gadget/backups"
+BACKUP_DIR="${BASE_DIR}/backups"
 
 # Colors for output
 RED='\033[0;31m'
@@ -51,7 +51,7 @@ configure_dwc2() {
         log_info "Backed up ${CONFIG_TXT} to ${BACKUP_DIR}/config.txt.bak"
     fi
 
-    # Replace any existing dtoverlay=dwc2 line with peripheral mode
+    # Replace any existing dtoverlay=dwc2 line with peripheral mode (CRITICAL for USB gadget)
     if grep -q "^dtoverlay=dwc2" "${CONFIG_TXT}"; then
         sed -i 's/^dtoverlay=dwc2.*/dtoverlay=dwc2,dr_mode=peripheral/' "${CONFIG_TXT}"
         log_info "Updated dwc2 overlay to dr_mode=peripheral in ${CONFIG_TXT}"
@@ -65,7 +65,7 @@ configure_dwc2() {
     fi
 
     # Create modprobe options for g_mass_storage
-    echo "options g_mass_storage file=${IMG_FILE} removable=1" > /etc/modprobe.d/g_mass_storage.conf
+    echo "options g_mass_storage file=${IMG_FILE} removable=1 ro=1 stall=0" > /etc/modprobe.d/g_mass_storage.conf
     log_info "Created /etc/modprobe.d/g_mass_storage.conf"
 }
 
@@ -77,24 +77,46 @@ create_usb_image() {
     fi
 
     dd if=/dev/zero of="${IMG_FILE}" bs=1M count="${IMG_SIZE_MB}" status=progress
-    mkfs.vfat -F 32 -n PITHUMB "${IMG_FILE}"
+    mkfs.vfat -F 32 -n "TESLA_CHIME" "${IMG_FILE}"
     log_info "Created and formatted ${IMG_FILE}"
+}
+
+seed_library() {
+    log_info "Seeding lock_library with test tones if empty..."
+    if [[ -z "$(ls -A "${LIBRARY_DIR}" 2>/dev/null)" ]]; then
+        log_info "Generating test tones using ffmpeg..."
+        for i in 1 2 3; do
+            freq=$((440 * (2 ** (i - 1))))
+            outfile="${LIBRARY_DIR}/lock_chime_${i}_${freq}Hz.wav"
+            ffmpeg -y -f lavfi -i "sine=frequency=${freq}:duration=2" \
+                -ac 1 -ar 44100 -c:a pcm_s16le "${outfile}" -loglevel error
+            log_info "Created ${outfile}"
+        done
+    else
+        log_info "Library already contains files, skipping seed"
+    fi
 }
 
 install_service() {
     log_info "Installing systemd service..."
     cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<'EOF'
 [Unit]
-Description=Pi Thumb USB OTG Mass Storage Sound Rotator
+Description=Tesla Lock Chime USB Gadget Rotator
+Documentation=man:chime_rotator(1)
 After=local-fs.target
+Before=sysinit.target
+DefaultDependencies=no
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 /home/carhorn/rotate_sound.py
+ExecStart=/usr/bin/python3 /opt/tesla-chime/chime_rotator.py --advance
+ExecStop=/bin/bash -c 'modprobe -r g_mass_storage || true'
+StandardOutput=journal
+StandardError=journal
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sysinit.target
 EOF
 
     systemctl daemon-reload
@@ -104,8 +126,8 @@ EOF
 
 set_permissions() {
     log_info "Setting permissions..."
-    chown -R carhorn:carhorn "${BASE_DIR}"
-    chmod 755 "${BASE_DIR}/rotate_sound.py"
+    chown -R root:root "${BASE_DIR}"
+    chmod 755 "${BASE_DIR}/chime_rotator.py"
 }
 
 verify_installation() {
@@ -115,19 +137,20 @@ verify_installation() {
         [[ -d "$d" ]] && echo "    $d ✓" || echo "    $d ✗"
     done
     echo "  Files:"
-    [[ -f "${BASE_DIR}/rotate_sound.py" ]] && echo "    rotate_sound.py ✓" || echo "    rotate_sound.py ✗"
-    [[ -f "${IMG_FILE}" ]] && echo "    usb_storage.img ✓" || echo "    usb_storage.img ✗"
+    [[ -f "${BASE_DIR}/chime_rotator.py" ]] && echo "    chime_rotator.py ✓" || echo "    chime_rotator.py ✗"
+    [[ -f "${IMG_FILE}" ]] && echo "    usb_drive.img ✓" || echo "    usb_drive.img ✗"
     [[ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]] && echo "    systemd service ✓" || echo "    systemd service ✗"
     grep -q "dtoverlay=dwc2,dr_mode=peripheral" "${CONFIG_TXT}" && echo "    dwc2 peripheral overlay ✓" || echo "    dwc2 peripheral overlay ✗"
 }
 
 main() {
     require_root
-    log_info "Starting USB OTG Mass Storage Sound Rotator installation..."
+    log_info "Starting Tesla Lock Chime USB Gadget installation..."
 
     create_directories
     configure_dwc2
     create_usb_image
+    seed_library
     install_service
     set_permissions
     verify_installation
@@ -138,12 +161,15 @@ main() {
     log_info ""
     log_info "After reboot, verify with:"
     log_info "  systemctl status ${SERVICE_NAME}"
+    log_info "  journalctl -u ${SERVICE_NAME}"
     log_info "  lsmod | grep g_mass_storage"
     log_info "  dmesg | grep -i mass_storage"
     log_info ""
-    log_info "Manual rotation:"
-    log_info "  sudo python3 /home/carhorn/rotate_sound.py"
-    log_info "  python3 /home/carhorn/rotate_sound.py --status"
+    log_info "Manual CLI usage:"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --status"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --advance"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --reset"
+    log_info "  python3 /opt/tesla-chime/chime_rotator.py --validate-library"
 }
 
 main "$@"
