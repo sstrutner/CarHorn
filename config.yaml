@@ -1,61 +1,44 @@
-# CarHorn Configuration
-# Copy to /etc/tesla-chime/config.yaml on Pi Zero for custom paths
+# CarHorn - USB OTG Mass Storage Sound Rotator Configuration
+# Copy to /etc/pithumb/config.yaml on Pi Zero for custom paths
 
 # Base directory for scripts and library
-base_dir: "/opt/tesla-chime"
+base_dir: "/home/carhorn"
 
-# Lock chime audio library directory
-library_dir: "/opt/tesla-chime/lock_library"
+# Sound library directory (source .wav files)
+library_dir: "/home/carhorn/sounds"
 
 # State directory (persistent across reboots)
-state_dir: "/var/lib/tesla-chime"
+state_dir: "/var/lib/pithumb"
 
-# Loopback image file
-image_file: "/var/lib/tesla-chime/usb_drive.img"
+# Loopback image file (the USB mass storage backing file)
+image_file: "/home/carhorn/usb_gadget/usb_storage.img"
 
 # Mount point for loopback image
-mount_dir: "/mnt/tesla_usb"
+mount_dir: "/mnt/pithumb"
 
-# Target filename on USB (must be LockChime.wav for Tesla)
-target_name: "LockChime.wav"
-
-# Maximum file size in bytes (Tesla limit: 1,000,000)
-max_bytes: 950000
-
-# Maximum duration in seconds (Tesla limit: 5)
-max_seconds: 4.8
-
-# Audio format requirements
-audio:
-  sample_rate: 44100
-  channels: 1
-  bit_depth: 16
-  codec: "pcm_s16le"
+# Target filename on USB (served to the host device)
+target_name: "sounds.wav"
 
 # USB Gadget settings
 gadget:
-  # Read-only prevents host metadata writes and corruption on power loss
-  # Set to false only if Tesla requires write access (not recommended)
-  read_only: true
   removable: true
-  stall: false
-  label: "TESLA_CHIME"
-  image_size_mb: 128
+  label: "PITHUMB"
+  image_size_mb: 64
 
 # Systemd service settings
 service:
-  name: "tesla-chime"
-  # Run before sysinit.target to be ready early
-  before: "sysinit.target"
+  name: "pithumb"
   after: "local-fs.target"
+  wanted_by: "multi-user.target"
 
 # dwc2 overlay configuration
 boot:
   config_txt: "/boot/firmware/config.txt"
-  overlay: "dwc2"
+  overlay: "dwc2,dr_mode=peripheral"
   modules:
     - "dwc2"
     - "libcomposite"
+    - "g_mass_storage"
 
 # Logging
 logging:

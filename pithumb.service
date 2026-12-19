@@ -1,0 +1,11 @@
+[Unit]
+Description=Pi Thumb USB OTG Mass Storage Sound Rotator
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /home/carhorn/rotate_sound.py
+
+[Install]
+WantedBy=multi-user.target
