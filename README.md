@@ -26,11 +26,13 @@ sudo ./install.sh
 sudo reboot
 ```
 
-### Deploy from WSL (Windows)
+### Deploy Audio Library from Pi 5
 
 ```bash
-# From WSL, with Pi Zero on Wi-Fi
-./deploy.sh <pi-zero-ip> [pi-user] [--restart-service]
+# Create tar of WAV files, copy to Pi Zero, extract into lock_library/
+tar -czf /tmp/good_audio_deploy.tar.gz -C "/path/to/wavs" . && \
+scp /tmp/good_audio_deploy.tar.gz carhorn@192.168.1.115:/tmp/
+ssh carhorn@192.168.1.115 "echo horny | sudo -S tar -xzf /tmp/good_audio_deploy.tar.gz -C /opt/tesla-chime/lock_library/"
 ```
 
 ### Test with Raspberry Pi 5 (Car Simulation)
@@ -54,17 +56,23 @@ CarHorn/
 └── lock_library/          # Your custom audio files (add .wav/.mp3/.flac)
 ```
 
-## How It Works
+## Sound Library
 
-1. **Boot**: Pi Zero loads `dwc2` overlay in **peripheral mode** (`dr_mode=peripheral`), `g_mass_storage` gadget attaches `usb_drive.img`
-2. **Service**: `tesla-chime.service` runs early boot, rotates to next track via `chime_rotator.py --advance`
-3. **Rotation**: Reads `lock_library/`, picks next track after `state.json` index (sequential)
-4. **Transcode**: Converts to Tesla-compliant PCM WAV (<1MB, <5s, 44.1kHz, 16-bit mono)
-5. **Write**: Atomically writes `LockChime.wav` to FAT32 loopback image
-6. **Persist**: Updates `state.json` with crash-safe fsync
-7. **Expose**: Tesla reads `LockChime.wav` from USB mass storage device
+### StarCraft Unit Quotations
 
-## Configuration
+The `lock_library/` can be populated with StarCraft unit quotation audio files extracted from the [StarCraft Wiki](https://starcraft.fandom.com/wiki/StarCraft_unit_quotations). The review workflow is:
+
+1. **Download/extract** StarCraft quotes from the Fandom wiki (.ogg files)
+2. **Convert** to Tesla-compliant WAV: mono, 44.1kHz, 16-bit PCM, <4.8s, <950KB
+3. **Review** files in `/home/skypi/for_review/` (Pi 5) — named `Quote_##.wav` so duplicates sort together
+4. **Approve** and copy to Pi Zero:
+   ```bash
+   scp /home/skypi/for_review/<filename>.wav carhorn@192.168.1.115:/opt/tesla-chime/lock_library/
+   ```
+
+### Duplicate Naming Convention
+
+When the same quote exists across multiple units (e.g., "Alright then..." from both Duke Siege Tank and Duke Battlecruiser), each instance is saved as `Quote_01.wav`, `Quote_02.wav`, etc. This ensures all instances of the same quote sort together alphabetically.
 
 ### Audio Requirements (Tesla)
 - **Filename**: `LockChime.wav` (exact, case-sensitive, at root of USB)
@@ -73,22 +81,22 @@ CarHorn/
 - **Duration**: < 5 seconds (enforced: < 4.8s)
 - **Specs**: 44.1 kHz, 16-bit, mono
 
-### Customizing Library
-Add audio files to `lock_library/`:
-```bash
-scp my_chime.wav pi@pi-zero:/opt/tesla-chime/lock_library/
-```
-Files are sorted lexicographically (case-insensitive). Naming convention:
-```
-01_classic.wav
-02_modern.wav
-03_retro.wav
-```
+## Configuration
 
-### State Persistence
-- Location: `/var/lib/tesla-chime/state.json`
-- Tracks: `last_filename` and `last_index`
-- Crash-safe: temp file → flush → fsync → atomic replace → dir fsync
+### config.yaml
+Located at `/opt/tesla-chime/config.yaml` (copy to `/etc/tesla-chime/config.yaml` on Pi Zero for custom paths). Key settings:
+
+| Setting | Description |
+|---------|-------------|
+| `library_dir` | `/opt/tesla-chime/lock_library` |
+| `image_file` | `/var/lib/tesla-chime/usb_drive.img` (1GB FAT32 loopback) |
+| `target_name` | `LockChime.wav` |
+| `max_bytes` | 950000 |
+| `max_seconds` | 4.8 |
+| `audio.sample_rate` | 44100 |
+| `audio.channels` | 1 |
+| `audio.bit_depth` | 16 |
+| `gadget.label` | `TESLA_CHIME` |
 
 ### Critical Boot Configuration
 The `dwc2` overlay **must** use `dr_mode=peripheral` for USB gadget mode:
@@ -254,18 +262,8 @@ journalctl -u tesla-chime.service -xe
 - Verify format: 44.1kHz, 16-bit, mono, <1MB, <5s
 - Tesla caches on mount - must power cycle or re-attach to hear new sound
 
-## Adding Custom Sounds
-
-```bash
-# 1. Prepare audio (any format ffmpeg supports)
-# 2. Copy to library
-scp custom_chime.mp3 pi@pi-zero:/opt/tesla-chime/lock_library/
-
-# 3. Validate it will transcode correctly
-ssh pi@pi-zero "python3 /opt/tesla-chime/chime_rotator.py --validate-library"
-
-# 4. Next boot/service restart will pick it up in sort order
-```
+### SSH Password Authentication
+If SSH key auth is not configured, use password authentication. The Pi Zero IP is `192.168.1.115` (user: `carhorn`). Ensure `PasswordAuthentication yes` is set in `/etc/ssh/sshd_config` on the Pi Zero.
 
 ## License
 
