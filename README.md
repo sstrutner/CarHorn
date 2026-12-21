@@ -28,11 +28,14 @@ sudo reboot
 
 ### Deploy Audio Library from Pi 5
 
+**Method 1 — Drag & Drop (recommended):**
+Plug the Pi Zero into any computer via the USB OTG data port. It appears as a USB drive named `TESLA_CHIME`. Open it, drag WAV files into `lock_library/`, then unplug.
+
+**Method 2 — SSH copy (Pi Zero must not be connected to car):**
 ```bash
-# Create tar of WAV files, copy to Pi Zero, extract into lock_library/
-tar -czf /tmp/good_audio_deploy.tar.gz -C "/path/to/wavs" . && \
-scp /tmp/good_audio_deploy.tar.gz carhorn@192.168.1.115:/tmp/
-ssh carhorn@192.168.1.115 "echo horny | sudo -S tar -xzf /tmp/good_audio_deploy.tar.gz -C /opt/tesla-chime/lock_library/"
+# Copy WAVs to Pi Zero, then mount image and place them in lock_library/
+scp /path/to/*.wav carhorn@192.168.1.115:/tmp/
+ssh carhorn@192.168.1.115 "echo horny | sudo -S mkdir -p /mnt/tesla_usb && echo horny | sudo -S mount -o loop /var/lib/tesla-chime/usb_drive.img /mnt/tesla_usb && echo horny | sudo -S cp /tmp/*.wav /mnt/tesla_usb/lock_library/ && echo horny | sudo -S umount /mnt/tesla_usb"
 ```
 
 ### Test with Raspberry Pi 5 (Car Simulation)
@@ -53,7 +56,7 @@ CarHorn/
 ├── tesla-chime.service    # Systemd service unit
 ├── config.yaml            # Configuration
 ├── README.md              # This file
-└── lock_library/          # Your custom audio files (add .wav/.mp3/.flac)
+└── lock_library/          # Lives on USB image (TESLA_CHIME drive), not in repo
 ```
 
 ## Sound Library
@@ -65,10 +68,18 @@ The `lock_library/` can be populated with StarCraft unit quotation audio files e
 1. **Download/extract** StarCraft quotes from the Fandom wiki (.ogg files)
 2. **Convert** to Tesla-compliant WAV: mono, 44.1kHz, 16-bit PCM, <4.8s, <950KB
 3. **Review** files in `/home/skypi/for_review/` (Pi 5) — named `Quote_##.wav` so duplicates sort together
-4. **Approve** and copy to Pi Zero:
+4. **Approve** and add to the USB drive:
    ```bash
-   scp /home/skypi/for_review/<filename>.wav carhorn@192.168.1.115:/opt/tesla-chime/lock_library/
+   # Plug Pi Zero into computer — it appears as USB drive "TESLA_CHIME"
+   # Drag WAV files into lock_library/ on the drive
+   # Or copy via SSH:
+   scp /home/skypi/for_review/<filename>.wav carhorn@192.168.1.115:/tmp/
+   ssh carhorn@192.168.1.115 "echo horny | sudo -S cp /tmp/<filename>.wav /mnt/tesla_usb/lock_library/"
    ```
+
+### Adding Custom Sounds (No SSH Required)
+
+The easiest way to add new sounds: **plug the Pi Zero into any computer** via the USB OTG data port. It appears as a USB mass storage device named `TESLA_CHIME`. Open it, drag WAV/MP3 files into the `lock_library/` folder, then unplug. The next boot (or `chime_rotator.py --advance`) will pick them up automatically.
 
 ### Duplicate Naming Convention
 
@@ -88,8 +99,8 @@ Located at `/opt/tesla-chime/config.yaml` (copy to `/etc/tesla-chime/config.yaml
 
 | Setting | Description |
 |---------|-------------|
-| `library_dir` | `/opt/tesla-chime/lock_library` |
-| `image_file` | `/var/lib/tesla-chime/usb_drive.img` (1GB FAT32 loopback) |
+| `library_dir` | `/mnt/tesla_usb/lock_library` (on USB image) |
+| `image_file` | `/var/lib/tesla-chime/usb_drive.img` (45 GB FAT32 loopback) |
 | `target_name` | `LockChime.wav` |
 | `max_bytes` | 950000 |
 | `max_seconds` | 4.8 |
@@ -97,6 +108,7 @@ Located at `/opt/tesla-chime/config.yaml` (copy to `/etc/tesla-chime/config.yaml
 | `audio.channels` | 1 |
 | `audio.bit_depth` | 16 |
 | `gadget.label` | `TESLA_CHIME` |
+| `gadget.image_size_mb` | 45000 |
 
 ### Critical Boot Configuration
 The `dwc2` overlay **must** use `dr_mode=peripheral` for USB gadget mode:
