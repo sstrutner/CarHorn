@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Idempotent installer for Tesla Lock Chime USB Gadget on Raspberry Pi Zero 2 W
 # Run as root: sudo ./install.sh
+#
+# The audio library (lock_library/) lives on the USB mass storage image itself.
+# New sounds can be added by plugging the Pi Zero into any computer and dragging
+# WAV files into the lock_library/ folder on the TESLA_CHIME drive — no SSH needed.
 
 set -euo pipefail
 
 # Configuration - Tesla Lock Chime USB Gadget
 BASE_DIR="/opt/tesla-chime"
-LIBRARY_DIR="${BASE_DIR}/lock_library"
 STATE_DIR="/var/lib/tesla-chime"
 IMG_FILE="${STATE_DIR}/usb_drive.img"
 MOUNT_DIR="/mnt/tesla_usb"
-IMG_SIZE_MB=128
+IMG_SIZE_MB=45000
+LIBRARY_ON_IMAGE="${MOUNT_DIR}/lock_library"
 SERVICE_NAME="tesla-chime"
 CONFIG_TXT="/boot/firmware/config.txt"
 BACKUP_DIR="${BASE_DIR}/backups"
@@ -34,8 +38,8 @@ require_root() {
 
 create_directories() {
     log_info "Creating directories..."
-    mkdir -p "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}" "${BACKUP_DIR}"
-    chmod 755 "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"
+    mkdir -p "${BASE_DIR}" "${STATE_DIR}" "${MOUNT_DIR}" "${BACKUP_DIR}"
+    chmod 755 "${BASE_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"
 }
 
 configure_dwc2() {
@@ -76,18 +80,26 @@ create_usb_image() {
         return
     fi
 
-    dd if=/dev/zero of="${IMG_FILE}" bs=1M count="${IMG_SIZE_MB}" status=progress
+    # Use truncate for fast sparse file creation, then format with mkfs.vfat
+    log_info "Truncating image to ${IMG_SIZE_MB}MB (sparse)..."
+    truncate -s "${IMG_SIZE_MB}M" "${IMG_FILE}"
+    log_info "Formatting as FAT32 with label TESLA_CHIME..."
     mkfs.vfat -F 32 -n "TESLA_CHIME" "${IMG_FILE}"
     log_info "Created and formatted ${IMG_FILE}"
 }
 
 seed_library() {
-    log_info "Seeding lock_library with test tones if empty..."
-    if [[ -z "$(ls -A "${LIBRARY_DIR}" 2>/dev/null)" ]]; then
+    log_info "Setting up lock_library on USB image..."
+    # Mount the image to create lock_library directory
+    mkdir -p "${MOUNT_DIR}"
+    mount -o loop "${IMG_FILE}" "${MOUNT_DIR}"
+    mkdir -p "${LIBRARY_ON_IMAGE}"
+    # Seed with test tones if library is empty
+    if [[ -z "$(ls -A "${LIBRARY_ON_IMAGE}" 2>/dev/null)" ]]; then
         log_info "Generating test tones using ffmpeg..."
         for i in 1 2 3; do
             freq=$((440 * (2 ** (i - 1))))
-            outfile="${LIBRARY_DIR}/lock_chime_${i}_${freq}Hz.wav"
+            outfile="${LIBRARY_ON_IMAGE}/lock_chime_${i}_${freq}Hz.wav"
             ffmpeg -y -f lavfi -i "sine=frequency=${freq}:duration=2" \
                 -ac 1 -ar 44100 -c:a pcm_s16le "${outfile}" -loglevel error
             log_info "Created ${outfile}"
@@ -95,6 +107,8 @@ seed_library() {
     else
         log_info "Library already contains files, skipping seed"
     fi
+    umount "${MOUNT_DIR}"
+    log_info "USB image library ready at ${LIBRARY_ON_IMAGE}"
 }
 
 install_service() {
@@ -133,12 +147,12 @@ set_permissions() {
 verify_installation() {
     log_info "Verifying installation..."
     echo "  Directories:"
-    for d in "${BASE_DIR}" "${LIBRARY_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"; do
+    for d in "${BASE_DIR}" "${STATE_DIR}" "${MOUNT_DIR}"; do
         [[ -d "$d" ]] && echo "    $d ✓" || echo "    $d ✗"
     done
     echo "  Files:"
     [[ -f "${BASE_DIR}/chime_rotator.py" ]] && echo "    chime_rotator.py ✓" || echo "    chime_rotator.py ✗"
-    [[ -f "${IMG_FILE}" ]] && echo "    usb_drive.img ✓" || echo "    usb_drive.img ✗"
+    [[ -f "${IMG_FILE}" ]] && echo "    usb_drive.img ✓ ($(du -h "${IMG_FILE}" | cut -f1))" || echo "    usb_drive.img ✗"
     [[ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]] && echo "    systemd service ✓" || echo "    systemd service ✗"
     grep -q "dtoverlay=dwc2,dr_mode=peripheral" "${CONFIG_TXT}" && echo "    dwc2 peripheral overlay ✓" || echo "    dwc2 peripheral overlay ✗"
 }
@@ -146,6 +160,8 @@ verify_installation() {
 main() {
     require_root
     log_info "Starting Tesla Lock Chime USB Gadget installation..."
+    log_info "USB image size: ${IMG_SIZE_MB} MB (~$((${IMG_SIZE_MB} / 1024)) GB)"
+    log_info "Audio library: on USB image at lock_library/"
 
     create_directories
     configure_dwc2
@@ -164,6 +180,9 @@ main() {
     log_info "  journalctl -u ${SERVICE_NAME}"
     log_info "  lsmod | grep g_mass_storage"
     log_info "  dmesg | grep -i mass_storage"
+    log_info ""
+    log_info "To add new sounds: plug Pi Zero into computer, drag WAVs into"
+    log_info "  lock_library/ on the TESLA_CHIME drive, then unplug."
     log_info ""
     log_info "Manual CLI usage:"
     log_info "  python3 /opt/tesla-chime/chime_rotator.py --status"

@@ -4,6 +4,10 @@ Tesla Custom Lock Chime Rotator for Raspberry Pi Zero 2 W USB Gadget.
 
 This script manages a sequential rotation of custom lock chime sounds
 exposed via USB Mass Storage gadget mode to a Tesla vehicle.
+
+The audio library (lock_library/) lives on the USB mass storage image itself,
+so new sounds can be added by mounting the image on any computer and dragging
+in WAV files — no SSH required.
 """
 
 import argparse
@@ -17,11 +21,11 @@ from pathlib import Path
 
 # Configuration constants
 BASE_DIR = Path("/opt/tesla-chime")
-LIBRARY_DIR = BASE_DIR / "lock_library"
 STATE_DIR = Path("/var/lib/tesla-chime")
 STATE_FILE = STATE_DIR / "state.json"
 IMG_FILE = STATE_DIR / "usb_drive.img"
 MOUNT_DIR = Path("/mnt/tesla_usb")
+LIBRARY_ON_IMAGE = MOUNT_DIR / "lock_library"
 TARGET_NAME = "LockChime.wav"
 MAX_BYTES = 950_000
 MAX_SECONDS = 4.8
@@ -126,36 +130,46 @@ def gadget_control(action: str) -> None:
         )
 
 
-def mount_and_stage_chime(wav_path: Path) -> None:
-    """Mount loopback image, write LockChime.wav atomically, unmount."""
+def mount_image() -> None:
+    """Mount the USB loopback image at MOUNT_DIR."""
     MOUNT_DIR.mkdir(parents=True, exist_ok=True)
     subprocess.run(["fsck.vfat", "-a", str(IMG_FILE)], check=True)
     subprocess.run(["mount", "-o", "loop", str(IMG_FILE), str(MOUNT_DIR)], check=True)
-    try:
-        staged = MOUNT_DIR / f".{TARGET_NAME}.tmp"
-        final = MOUNT_DIR / TARGET_NAME
-        shutil.copyfile(wav_path, staged)
-        os.replace(staged, final)
-        subprocess.run(["sync"], check=True)
-    finally:
-        subprocess.run(["umount", str(MOUNT_DIR)], check=True)
+
+
+def unmount_image() -> None:
+    """Unmount the USB loopback image."""
+    subprocess.run(["umount", str(MOUNT_DIR)], check=True)
+
+
+def stage_chime(wav_path: Path) -> None:
+    """Write LockChime.wav to the already-mounted image atomically."""
+    staged = MOUNT_DIR / f".{TARGET_NAME}.tmp"
+    final = MOUNT_DIR / TARGET_NAME
+    shutil.copyfile(wav_path, staged)
+    os.replace(staged, final)
+    subprocess.run(["sync"], check=True)
 
 
 def run_cycle(advance: bool = True) -> None:
     """Execute one rotation cycle: pick track, transcode, write to image, update state."""
-    tracks = list_tracks(LIBRARY_DIR)
-    state = load_state(STATE_FILE)
-    idx, chosen = next_track(tracks, state) if advance else (max(0, state["last_index"]), tracks[max(0, state["last_index"])])
-
-    with tempfile.TemporaryDirectory(prefix="chime_") as tmpdir:
-        staged_wav = Path(tmpdir) / TARGET_NAME
-        build_compliant_wav(chosen, staged_wav)
-        gadget_control("detach")
+    gadget_control("detach")
+    try:
+        mount_image()
         try:
-            mount_and_stage_chime(staged_wav)
-            atomic_write_json(STATE_FILE, {"last_filename": chosen.name, "last_index": idx})
+            tracks = list_tracks(LIBRARY_ON_IMAGE)
+            state = load_state(STATE_FILE)
+            idx, chosen = next_track(tracks, state) if advance else (max(0, state["last_index"]), tracks[max(0, state["last_index"])])
+
+            with tempfile.TemporaryDirectory(prefix="chime_") as tmpdir:
+                staged_wav = Path(tmpdir) / TARGET_NAME
+                build_compliant_wav(chosen, staged_wav)
+                stage_chime(staged_wav)
+                atomic_write_json(STATE_FILE, {"last_filename": chosen.name, "last_index": idx})
         finally:
-            gadget_control("attach")
+            unmount_image()
+    finally:
+        gadget_control("attach")
 
 
 def main() -> None:
@@ -167,10 +181,19 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.status:
-        print(json.dumps({
-            "state": load_state(STATE_FILE),
-            "tracks": [p.name for p in list_tracks(LIBRARY_DIR)],
-        }, indent=2))
+        gadget_control("detach")
+        try:
+            mount_image()
+            try:
+                tracks = list_tracks(LIBRARY_ON_IMAGE)
+                print(json.dumps({
+                    "state": load_state(STATE_FILE),
+                    "tracks": [p.name for p in tracks],
+                }, indent=2))
+            finally:
+                unmount_image()
+        finally:
+            gadget_control("attach")
         return
 
     if args.reset:
@@ -179,15 +202,23 @@ def main() -> None:
         return
 
     if args.validate_library:
-        tracks = list_tracks(LIBRARY_DIR)
-        for track in tracks:
+        gadget_control("detach")
+        try:
+            mount_image()
             try:
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    test_out = Path(tmpdir) / "test.wav"
-                    build_compliant_wav(track, test_out)
-                    print(f"OK: {track.name}")
-            except Exception as e:
-                print(f"FAIL: {track.name} - {e}")
+                tracks = list_tracks(LIBRARY_ON_IMAGE)
+                for track in tracks:
+                    try:
+                        with tempfile.TemporaryDirectory() as tmpdir:
+                            test_out = Path(tmpdir) / "test.wav"
+                            build_compliant_wav(track, test_out)
+                            print(f"OK: {track.name}")
+                    except Exception as e:
+                        print(f"FAIL: {track.name} - {e}")
+            finally:
+                unmount_image()
+        finally:
+            gadget_control("attach")
         return
 
     run_cycle(advance=True if args.advance or not args.status else False)

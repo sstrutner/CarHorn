@@ -5,7 +5,9 @@
 base_dir: "/opt/tesla-chime"
 
 # Lock chime audio library directory
-library_dir: "/opt/tesla-chime/lock_library"
+# NOTE: Library lives on the USB mass storage image at /mnt/tesla_usb/lock_library
+# when mounted. The path below is the on-image location used by chime_rotator.py.
+library_dir: "/mnt/tesla_usb/lock_library"
 
 # State directory (persistent across reboots)
 state_dir: "/var/lib/tesla-chime"
@@ -39,7 +41,7 @@ gadget:
   removable: true
   stall: false
   label: "TESLA_CHIME"
-  image_size_mb: 128
+  image_size_mb: 45000
 
 # Systemd service settings
 service:
